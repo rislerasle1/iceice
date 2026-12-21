@@ -144,6 +144,10 @@
     text-transform: none; color: rgba(255,255,255,0.75); margin-top: 0.3vw;
   }
 
+  /* ---- Enkeltplakat som står alene på skjermen i et fast tidsrom (se PLAKATVINDUER) ---- */
+  .slide-plakat { background: #0a1622; align-items: center; justify-content: center; }
+  .slide-plakat img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
   /* ---- Banner-slide (fast i rotasjonen hver dag, 4 sek etter istider) ---- */
   /* Plakaten øverst, og et felt med QR-kode til linktr.ee/hlhockey under */
   .slide-banner { background: #0a1622; }
@@ -1521,6 +1525,11 @@
     </div>
   </div>
 
+  <!-- Løkkehockey-plakat: vises alene i tidsrommene i PLAKATVINDUER -->
+  <div class="slide slide-plakat" id="slideLokkehockey">
+    <img src="plakater/lokkehockey.webp" alt="Velkommen til løkkehockey: eget utstyr, skifting på tribunen eller i garderobe 6">
+  </div>
+
   <!-- SLIDE 3: Istider (hovedinnhold) -->
   <div class="slide slide-schedule" id="slideSchedule">
     <header>
@@ -1719,28 +1728,67 @@ function isWeekHeader(cell) {
   return !!cell && /^uke\s+\d+/i.test(cell.trim());
 }
 
-/* ============ Kiosk-åpningstider ============ */
+/* ============ Kiosk-åpningstider ============
+   Hentes fra fanen «Åpningstider» i kioskmeny-arket, samme kilde som kioskmenyen.
+   Publiserte ark-lenker (…/pub?…&output=csv) kan leses rett fra nettleseren.
+   Feiler hentingen, brukes KIOSK_HOURS_WEEKDAY/WEEKEND over som reserve.
+   En dag med tom Åpner eller Stenger i arket = kiosken er stengt den dagen. */
+const APNINGSTIDER_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSxU_DBye5IZnqo5pVi_G-nfkNrvqmjQo7ORldg6B_UP-Gxn-6G58V5NnwNlNOrqJ6zv6UACNmL-Ssd/pub?gid=317758337&single=true&output=csv";
+const NB_DAGNAVN = ["søndag","mandag","tirsdag","onsdag","torsdag","fredag","lørdag"];
+let kioskTider = null;   // { "mandag": { open, close } | null, … } når arket er lest
+
+async function hentApningstider() {
+  try {
+    const res = await fetch(APNINGSTIDER_CSV + "&t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const rows = parseCSV(await res.text());
+    const hode = rows.findIndex(r => (r[0] || "").trim().toLowerCase() === "dag");
+    if (hode < 0) throw new Error("fant ikke kolonnen Dag");
+    const tider = {};
+    rows.slice(hode + 1).forEach(r => {
+      const dag = (r[0] || "").trim().toLowerCase();
+      if (!NB_DAGNAVN.includes(dag)) return;
+      const open = (r[1] || "").trim(), close = (r[2] || "").trim();
+      tider[dag] = toMinutes(open) !== null && toMinutes(close) !== null ? { open, close } : null;
+    });
+    if (Object.keys(tider).length) kioskTider = tider;
+  } catch (e) {
+    console.warn("Åpningstider:", e);   // behold forrige sett, eller reservetidene
+  }
+}
+
 function kioskHoursFor(date) {
   const day = date.getDay(); // 0 = søndag, 6 = lørdag
+  if (kioskTider) return kioskTider[NB_DAGNAVN[day]] || null;
   return (day === 0 || day === 6) ? KIOSK_HOURS_WEEKEND : KIOSK_HOURS_WEEKDAY;
 }
 
+/* Juleferie: fram til (ikke med) JULEFERIE_TIL står det juleferie i kioskstripa.
+   Fra og med 4. januar går stripa tilbake til vanlige åpningstider av seg selv. */
+const JULEFERIE_TIL = new Date(2027, 0, 4);   // 4. januar 2027 kl. 00:00 (måned 0 = januar)
+
+/* { isOpen, tekst } — tekst er det som står i kioskstripa. */
 function kioskStatus(now) {
+  if (now < JULEFERIE_TIL) return { isOpen: false, tekst: "Kiosken har juleferie til 4. januar" };
   const hours = kioskHoursFor(now);
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const openMin = toMinutes(hours.open);
-  const closeMin = toMinutes(hours.close);
-
-  if (nowMin >= openMin && nowMin < closeMin) {
-    return { isOpen: true };
+  if (hours) {
+    const openMin = toMinutes(hours.open), closeMin = toMinutes(hours.close);
+    if (nowMin >= openMin && nowMin < closeMin) return { isOpen: true, tekst: "Kiosken er åpen – velkommen opp" };
+    if (nowMin < openMin) return { isOpen: false, tekst: "Kiosken åpner klokken " + hours.open };
   }
-  if (nowMin < openMin) {
-    return { isOpen: false, nextOpen: hours.open };
+  // stengt resten av dagen -> finn neste dag med åpningstid
+  for (let k = 1; k <= 7; k++) {
+    const dag = new Date(now);
+    dag.setDate(dag.getDate() + k);
+    const h = kioskHoursFor(dag);
+    if (h) {
+      return { isOpen: false, tekst: k === 1
+        ? "Kiosken åpner klokken " + h.open
+        : "Kiosken åpner " + NB_DAGNAVN[dag.getDay()] + " klokken " + h.open };
+    }
   }
-  // etter stengetid i dag -> finn neste dags åpningstid
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return { isOpen: false, nextOpen: kioskHoursFor(tomorrow).open };
+  return { isOpen: false, tekst: "Kiosken er stengt" };
 }
 
 /* ============ Hent og tolk data for dagens dato ============ */
@@ -1854,13 +1902,8 @@ function tick() {
   const status = kioskStatus(now);
   const statusEl2 = document.getElementById("kioskStatus");
   const kioskBarEl = document.getElementById("kioskBar");
-  if (status.isOpen) {
-    statusEl2.textContent = "Kiosken er åpen – velkommen opp";
-    kioskBarEl.className = "kiosk-bar open";
-  } else {
-    statusEl2.textContent = "Kiosken åpner klokken " + status.nextOpen;
-    kioskBarEl.className = "kiosk-bar closed";
-  }
+  statusEl2.textContent = status.tekst;
+  kioskBarEl.className = "kiosk-bar " + (status.isOpen ? "open" : "closed");
 
   // Alle økter som pågår nå (kan være flere samtidig, f.eks. delt is)
   const current = cachedSlots.filter(s => nowMin >= s.start && nowMin < s.end);
@@ -1941,7 +1984,7 @@ async function refreshData() {
   // (Den egne info-siden er fjernet - merknaden står nå sammen med istidene.)
   visMerknad(cachedInfoNotes);
 
-  await hentBortekamper();
+  await Promise.all([hentApningstider(), hentBortekamper()]);
   tick();
 }
 
@@ -2116,7 +2159,21 @@ setInterval(refreshData, REFRESH_DATA_MS);
 setInterval(tick, REFRESH_CLOCK_MS);
 
 /* ============ SLIDE-KARUSELL ============ */
-const ALL_SLIDE_IDS = ["slideWelcome", "slideJul", "slideHalloween", "slideFrigaing", "slideBanner", "slideTelefon", "slideSchedule", "slideSHS", "slideReminder"];
+const ALL_SLIDE_IDS = ["slideWelcome", "slideJul", "slideHalloween", "slideFrigaing", "slideBanner", "slideTelefon", "slideSchedule", "slideSHS", "slideReminder", "slideLokkehockey"];
+
+/* Plakater som står ALENE på skjermen i et fast tidsrom (ingen istider eller andre sider).
+   Måned telles fra 0: desember = 11. Til-klokkeslettet er ikke med.
+   Legg til eller fjern linjer ved behov; gamle linjer gjør ingen skade. */
+const PLAKATVINDUER = [
+  { id: "slideLokkehockey", fra: new Date(2026, 11, 22, 10, 0), til: new Date(2026, 11, 22, 11, 0) },  // tirsdag 22/12 10–11
+  { id: "slideLokkehockey", fra: new Date(2026, 11, 23, 12, 0), til: new Date(2026, 11, 23, 13, 0) },  // onsdag 23/12 12–13
+];
+
+function aktivPlakat(date) {
+  if (/[?&]lokkehockey=1\b/.test(location.search)) return "slideLokkehockey";   // for testing
+  const v = PLAKATVINDUER.find(p => date >= p.fra && date < p.til);
+  return v ? v.id : null;
+}
 
 /* Infosiden «Istidene på telefonen din» står i stedet for banneret for
    Skøyte- og Hockeyskolen: hver dag den første uken fra TELEFON_FRA,
@@ -2159,6 +2216,11 @@ function isSundayFrigaing(date) {
 // Velger rotasjon, og legger alltid inn banneret rett etter istid-siden.
 function currentSlideList() {
   const now = new Date();
+
+  // Plakatvindu: bare plakaten, ingenting annet. Sjekkes hvert 5. sekund.
+  const plakat = aktivPlakat(now);
+  if (plakat) return [{ id: plakat, duration: 5000 }];
+
   let base = isThursdayHappyHour(now) ? THURSDAY_HAPPY_SLIDES : NORMAL_SLIDES;
 
   // Søndager 10:45-12:30: bytt ut vanlig velkomst med Frigåing-siden

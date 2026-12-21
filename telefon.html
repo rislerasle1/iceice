@@ -405,22 +405,67 @@ function isWeekHeader(cell) {
   return !!cell && /^uke\s+\d+/i.test(cell.trim());
 }
 
-/* ============ Kiosk-åpningstider ============ */
+/* ============ Kiosk-åpningstider ============
+   Hentes fra fanen «Åpningstider» i kioskmeny-arket, samme kilde som kioskmenyen.
+   Publiserte ark-lenker (…/pub?…&output=csv) kan leses rett fra nettleseren.
+   Feiler hentingen, brukes KIOSK_HOURS_WEEKDAY/WEEKEND over som reserve.
+   En dag med tom Åpner eller Stenger i arket = kiosken er stengt den dagen. */
+const APNINGSTIDER_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSxU_DBye5IZnqo5pVi_G-nfkNrvqmjQo7ORldg6B_UP-Gxn-6G58V5NnwNlNOrqJ6zv6UACNmL-Ssd/pub?gid=317758337&single=true&output=csv";
+const NB_DAGNAVN = ["søndag","mandag","tirsdag","onsdag","torsdag","fredag","lørdag"];
+let kioskTider = null;   // { "mandag": { open, close } | null, … } når arket er lest
+
+async function hentApningstider() {
+  try {
+    const res = await fetch(APNINGSTIDER_CSV + "&t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const rows = parseCSV(await res.text());
+    const hode = rows.findIndex(r => (r[0] || "").trim().toLowerCase() === "dag");
+    if (hode < 0) throw new Error("fant ikke kolonnen Dag");
+    const tider = {};
+    rows.slice(hode + 1).forEach(r => {
+      const dag = (r[0] || "").trim().toLowerCase();
+      if (!NB_DAGNAVN.includes(dag)) return;
+      const open = (r[1] || "").trim(), close = (r[2] || "").trim();
+      tider[dag] = toMinutes(open) !== null && toMinutes(close) !== null ? { open, close } : null;
+    });
+    if (Object.keys(tider).length) kioskTider = tider;
+  } catch (e) {
+    console.warn("Åpningstider:", e);   // behold forrige sett, eller reservetidene
+  }
+}
+
 function kioskHoursFor(date) {
-  const day = date.getDay();
+  const day = date.getDay(); // 0 = søndag, 6 = lørdag
+  if (kioskTider) return kioskTider[NB_DAGNAVN[day]] || null;
   return (day === 0 || day === 6) ? KIOSK_HOURS_WEEKEND : KIOSK_HOURS_WEEKDAY;
 }
 
+/* Juleferie: fram til (ikke med) JULEFERIE_TIL står det juleferie i kioskstripa.
+   Fra og med 4. januar går stripa tilbake til vanlige åpningstider av seg selv. */
+const JULEFERIE_TIL = new Date(2027, 0, 4);   // 4. januar 2027 kl. 00:00 (måned 0 = januar)
+
+/* { isOpen, tekst } — tekst er det som står i kioskstripa. */
 function kioskStatus(now) {
+  if (now < JULEFERIE_TIL) return { isOpen: false, tekst: "Kiosken har juleferie til 4. januar" };
   const hours = kioskHoursFor(now);
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const openMin = toMinutes(hours.open);
-  const closeMin = toMinutes(hours.close);
-  if (nowMin >= openMin && nowMin < closeMin) return { isOpen: true };
-  if (nowMin < openMin) return { isOpen: false, nextOpen: hours.open };
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return { isOpen: false, nextOpen: kioskHoursFor(tomorrow).open };
+  if (hours) {
+    const openMin = toMinutes(hours.open), closeMin = toMinutes(hours.close);
+    if (nowMin >= openMin && nowMin < closeMin) return { isOpen: true, tekst: "Kiosken er åpen – velkommen opp" };
+    if (nowMin < openMin) return { isOpen: false, tekst: "Kiosken åpner klokken " + hours.open };
+  }
+  // stengt resten av dagen -> finn neste dag med åpningstid
+  for (let k = 1; k <= 7; k++) {
+    const dag = new Date(now);
+    dag.setDate(dag.getDate() + k);
+    const h = kioskHoursFor(dag);
+    if (h) {
+      return { isOpen: false, tekst: k === 1
+        ? "Kiosken åpner klokken " + h.open
+        : "Kiosken åpner " + NB_DAGNAVN[dag.getDay()] + " klokken " + h.open };
+    }
+  }
+  return { isOpen: false, tekst: "Kiosken er stengt" };
 }
 
 /* ============ Hent og tolk data for dagens dato ============ */
@@ -507,9 +552,7 @@ function tick() {
 
   const status = kioskStatus(now);
   const kioskBarEl = document.getElementById("kioskBar");
-  document.getElementById("kioskStatus").textContent = status.isOpen
-    ? "Kiosken er åpen – velkommen opp"
-    : "Kiosken åpner klokken " + status.nextOpen;
+  document.getElementById("kioskStatus").textContent = status.tekst;
   kioskBarEl.className = "kiosk-bar " + (status.isOpen ? "open" : "closed");
 
   const current = cachedSlots.filter(s => nowMin >= s.start && nowMin < s.end);
@@ -585,7 +628,8 @@ async function refreshData() {
   }
   visMerknad(cachedInfoNotes);
   tick();                    // vis istidene med en gang, ikke vent på bortekampene
-  await hentBortekamper();
+  await Promise.all([hentApningstider(), hentBortekamper()]);
+  tick();
 }
 
 /* ============ KOMMENDE BORTEKAMPER (samme regler som index.html) ============ */
