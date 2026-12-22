@@ -364,18 +364,25 @@
   .entries > div.vedlikehold { grid-template-columns: auto auto 1fr auto; }
   .is-bane { position: relative; height: 2.7vw; min-width: 0; overflow: hidden; border-bottom: 0.12vw solid #cfe0ee; }
   /* Turen er like bred som banen. Maskinen står i høyre ende og drar det blanke sporet etter seg. */
-  .is-tur { position: absolute; inset: 0; animation: is-kjor 11s linear infinite; }
+  .is-tur { position: absolute; inset: 0; animation: is-kjor 6.5s linear infinite; }
   .is-spor {
     position: absolute; left: 0; right: 3vw; bottom: 0; height: 0.32vw;
     background: linear-gradient(90deg, rgba(125,196,238,0.15), #7dc4ee);
   }
   .is-maskin { position: absolute; right: 0; bottom: 0; height: 2.6vw; width: 5.2vw; display: block; }
-  .is-hjul { transform-box: fill-box; transform-origin: center; animation: is-rull 1.6s linear infinite; }
+  .is-hjul { transform-box: fill-box; transform-origin: center; animation: is-rull 0.7s linear infinite; }
+  .is-kropp { animation: is-vugg 0.45s ease-in-out infinite alternate; }
+  .is-forer { animation: is-vugg 0.3s ease-in-out infinite alternate; }
+  .is-sno circle { animation: is-sprut 0.7s linear infinite; }
+  .is-sno circle:nth-child(2) { animation-delay: -0.23s; }
+  .is-sno circle:nth-child(3) { animation-delay: -0.46s; }
   @keyframes is-kjor {
     0% { transform: translateX(-100%); opacity: 1; }
-    88% { transform: translateX(5.4vw); opacity: 1; }
-    96%, 100% { transform: translateX(5.4vw); opacity: 0; }
+    94% { transform: translateX(5.4vw); opacity: 1; }
+    100% { transform: translateX(5.4vw); opacity: 0; }
   }
+  @keyframes is-vugg { from { transform: translateY(0); } to { transform: translateY(-1.6px); } }
+  @keyframes is-sprut { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(-13px, -13px); opacity: 0; } }
   @keyframes is-rull { to { transform: rotate(360deg); } }
 
   .entries > div.card-empty, .schedule > div.card-empty {
@@ -1892,16 +1899,17 @@ const erVedlikehold = lag => /ve(dl|ld)ikehold/i.test(lag);
 const ISHJUL = x => `<circle cx="${x}" cy="50" r="9" fill="#1b2530"/><g class="is-hjul"><circle cx="${x}" cy="50" r="5" fill="#c9d6e2"/><path d="M${x - 5} 50h10M${x} 45v10" stroke="#1b2530" stroke-width="1.6"/></g>`;
 const ISMASKIN = `<div class="is-bane"><div class="is-tur"><div class="is-spor"></div>
   <svg class="is-maskin" viewBox="0 0 120 60" role="img" aria-label="Ismaskin">
+    <g class="is-sno" fill="#7dc4ee"><circle cx="14" cy="55" r="2.6"/><circle cx="17" cy="57" r="2"/><circle cx="15" cy="51" r="2.2"/></g>
     <path d="M16 38L7 47" stroke="#1b2530" stroke-width="3"/><path d="M2 46h17v10H2z" fill="#c0392b"/><path d="M0 56h21v3H0z" fill="#1b2530"/>
-    <path d="M14 34h98q4 0 4 4v11H14z" fill="#0d3b66"/><path d="M14 40h102v3H14z" fill="#c0392b"/>
+    <g class="is-kropp"><path d="M14 34h98q4 0 4 4v11H14z" fill="#0d3b66"/><path d="M14 40h102v3H14z" fill="#c0392b"/>
     <path d="M50 8h56l10 9v18H50z" fill="#f4f8fb" stroke="#0d3b66" stroke-width="2" stroke-linejoin="round"/>
     <path d="M52 8q5-6 12-3 6-5 13-1 7-4 13 0 8-2 13 4z" fill="#fff" stroke="#a9cbe3" stroke-width="1.2"/>
     <path d="M57 15h38M57 21h50" stroke="#c0392b" stroke-width="3"/>
     <path d="M17 34V22h4v8h14v4z" fill="#1b2530"/>
-    <path d="M23 30V19q0-5 6-5t6 5v11z" fill="#facc15"/><path d="M31 20l10 3" stroke="#facc15" stroke-width="4" stroke-linecap="round"/>
+    <g class="is-forer"><path d="M23 30V19q0-5 6-5t6 5v11z" fill="#facc15"/><path d="M31 20l10 3" stroke="#facc15" stroke-width="4" stroke-linecap="round"/>
     <path d="M46 34l-5-14" stroke="#1b2530" stroke-width="2.4" stroke-linecap="round"/>
-    <circle cx="29" cy="8.500" r="5" fill="#f0c49a"/><path d="M23.500 8a5.500 5.500 0 0 1 11 0h3.500v2H23.500z" fill="#c0392b"/>
-    <rect x="112" y="36" width="5" height="4" rx="1.500" fill="#facc15"/>
+    <circle cx="29" cy="8.500" r="5" fill="#f0c49a"/><path d="M23.500 8a5.500 5.500 0 0 1 11 0h3.500v2H23.500z" fill="#c0392b"/></g>
+    <rect x="112" y="36" width="5" height="4" rx="1.500" fill="#facc15"/></g>
     ${ISHJUL(34)}${ISHJUL(96)}
   </svg></div></div>`;
 
@@ -1948,7 +1956,7 @@ function tick() {
 
   // Alle økter som pågår nå (kan være flere samtidig, f.eks. delt is)
   const current = ISMASKIN_TEST
-    ? [{ from: "09:10", to: "10:10", start: nowMin - 10, end: nowMin + 50, team: "Vedlikehold", locker: "–" }]
+    ? [{ from: "09:10", to: "10:10", start: nowMin - nowMin % 60, end: nowMin - nowMin % 60 + 60, team: "Vedlikehold", locker: "–" }]
     : cachedSlots.filter(s => nowMin >= s.start && nowMin < s.end);
 
   // Fyller "PÅ ISEN AKKURAT NÅ"-merket gradvis, fra tidligste start til seneste slutt
