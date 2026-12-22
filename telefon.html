@@ -342,11 +342,11 @@
   <div class="kiosk-meta">Kilde: Istider Lørenhallen (Google Regneark) · tinyurl.com/istider &nbsp;v.3.1.2</div>
 </div>
 
+<script src="istider-data.js"></script>
 <script>
 /* ============ OPPSETT ============
    Samme datakilde og regler som index.html (storskjermen).
    Endres åpningstider eller bortekamp-serier der, bør de endres her også. */
-const CSV_URL = "data/schedule.csv";
 const REFRESH_DATA_MS = 5 * 60 * 1000;
 const REFRESH_CLOCK_MS = 1000;
 
@@ -470,16 +470,13 @@ function kioskStatus(now) {
 
 /* ============ Hent og tolk data for dagens dato ============ */
 async function fetchTodaysSchedule() {
-  const res = await fetch(CSV_URL + "?t=" + Date.now(), { cache: "no-store" });
-  if (!res.ok) throw new Error("Fant ikke istidene (HTTP " + res.status + ").");
-  const text = await res.text();
-  if (/<html/i.test(text.slice(0, 200))) throw new Error("Istidene er ikke tilgjengelige akkurat nå.");
-
-  const rows = parseCSV(text);
+  const kilde = await hentIstider();
+  const rows = parseCSV(kilde.tekst);
   const now = new Date();
   let inTodaysBlock = false;
   const slots = [];
   const infoNotes = [];
+  let stengt = "";          // f.eks. "Juleferie - Stengt"
   let forrigeOkt = null;   // siste økt med klokkeslett, for merknader på linjen under
 
   for (const row of rows) {
@@ -507,7 +504,10 @@ async function fetchTodaysSchedule() {
 
     const startMin = toMinutes(fra);
     const endMin = toMinutes(til);
-    if (startMin === null) continue;
+    if (startMin === null) {
+      if (erStengtBeskjed(fra)) stengt = fra;
+      continue;
+    }
 
     forrigeOkt = { from: fra, team: lag };
     slots.push({
@@ -521,7 +521,7 @@ async function fetchTodaysSchedule() {
   }
 
   slots.sort((a, b) => a.start - b.start);
-  return { slots, infoNotes };
+  return { slots, infoNotes, stengt, kilde };
 }
 
 /* ============ Rendering ============ */
@@ -529,6 +529,8 @@ let cachedSlots = [];
 let cachedInfoNotes = [];
 let lastError = null;
 let lastFetched = null;
+let cachedStengt = "";      // stengt-beskjed for dagen, vises når dagen ikke har økter
+let cachedKilde = null;     // hvor og når istidene sist ble hentet
 let renderKey = "";
 
 function renderEntries(container, list, emptyMsg) {
@@ -584,12 +586,13 @@ function tick() {
   if (key === renderKey) return;
   renderKey = key;
 
-  renderEntries(document.getElementById("nowEntries"), current, "Ingen på isen akkurat nå");
-  renderEntries(document.getElementById("nextEntries"), next, "Ingen flere økter i dag");
+  const stengtNaa = cachedSlots.length ? "" : esc(cachedStengt);
+  renderEntries(document.getElementById("nowEntries"), current, stengtNaa || "Ingen på isen akkurat nå");
+  renderEntries(document.getElementById("nextEntries"), next, stengtNaa ? "Ingen økter i dag" : "Ingen flere økter i dag");
 
   const list = document.getElementById("scheduleList");
   if (!cachedSlots.length) {
-    list.innerHTML = `<div class="card-empty" style="color:#4a6a86;">${lastError ? "Fikk ikke hentet data." : "Ingen økter registrert i dag."}</div>`;
+    list.innerHTML = `<div class="card-empty" style="color:#4a6a86;">${lastError ? "Fikk ikke hentet data." : stengtNaa || "Ingen økter registrert i dag."}</div>`;
   } else {
     list.innerHTML = cachedSlots.map(slot => {
       let cls = "slot";
@@ -610,16 +613,18 @@ function tick() {
   if (lastError) {
     statusEl.textContent = "⚠ " + lastError;
     statusEl.className = "status-msg error";
-  } else if (lastFetched) {
-    statusEl.textContent = "Sist oppdatert " + pad(lastFetched.getHours()) + ":" + pad(lastFetched.getMinutes());
-    statusEl.className = "status-msg";
+  } else if (cachedKilde) {
+    statusEl.textContent = oppdatertTekst(cachedKilde);
+    statusEl.className = "status-msg" + (cachedKilde.direkte ? "" : " error");
   }
 }
 
 async function refreshData() {
   try {
-    const { slots, infoNotes } = await fetchTodaysSchedule();
+    const { slots, infoNotes, stengt, kilde } = await fetchTodaysSchedule();
     cachedSlots = slots;
+    cachedStengt = stengt;
+    cachedKilde = kilde;
     cachedInfoNotes = infoNotes;
     lastError = null;
     lastFetched = new Date();

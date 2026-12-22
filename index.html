@@ -1659,14 +1659,11 @@
 
 </div>
 
+<script src="istider-data.js"></script>
 <script>
 /* ============ OPPSETT ============ */
-// Data hentes IKKE direkte fra Google (CORS blokkerer det fra GitHub Pages).
-// I stedet henter en GitHub Action CSV-en server-side hvert 15. min og
-// lagrer den i repoet på denne relative stien, som denne siden leser
-// fra sitt eget opphav (samme domene = ingen CORS-problem).
-const CSV_URL = "data/schedule.csv";
-const REFRESH_DATA_MS = 5 * 60 * 1000;    // sjekk om filen i repoet er oppdatert hvert 5. min
+// Istidene hentes av hentIstider() i istider-data.js (delt med telefon.html).
+const REFRESH_DATA_MS = 5 * 60 * 1000;    // hent istidene fra regnearket hvert 5. min
 const REFRESH_CLOCK_MS = 1000;            // klokken (med sekunder) oppdateres hvert sekund
 
 const NB_WEEKDAYS = ["søn","man","tir","ons","tor","fre","lør"];
@@ -1793,28 +1790,16 @@ function kioskStatus(now) {
 
 /* ============ Hent og tolk data for dagens dato ============ */
 async function fetchTodaysSchedule() {
-  const bustUrl = CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "t=" + Date.now();
-  const res = await fetch(bustUrl, { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(
-      "Fant ikke data/schedule.csv (HTTP " + res.status + "). " +
-      "Sjekk at GitHub Action-en har kjørt minst én gang (fanen 'Actions' i repoet)."
-    );
-  }
-  const text = await res.text();
+  const kilde = await hentIstider();
 
-  // Google sender HTML-innloggingsside hvis eksporten ikke er tilgjengelig anonymt
-  if (/<html/i.test(text.slice(0, 200))) {
-    throw new Error("Google-eksporten ba om innlogging da Action-en kjørte. Publiser arket til nett i stedet (se instruksjoner) og bytt URL i workflow-filen.");
-  }
-
-  const rows = parseCSV(text);
+  const rows = parseCSV(kilde.tekst);
   const now = new Date();
   const wantedLabel = todayLabel(now);
 
   let inTodaysBlock = false;
   const slots = [];
   const infoNotes = [];
+  let stengt = "";          // f.eks. "Juleferie - Stengt"
   let forrigeOkt = null;   // siste økt med klokkeslett, for merknader på linjen under
 
   for (const row of rows) {
@@ -1848,7 +1833,10 @@ async function fetchTodaysSchedule() {
 
     const startMin = toMinutes(fra);
     const endMin = toMinutes(til);
-    if (startMin === null) continue; // rad uten gyldig starttid -> ignorer trygt
+    if (startMin === null) {         // rad uten gyldig starttid -> stengt-beskjed eller ignorer
+      if (erStengtBeskjed(fra)) stengt = fra;
+      continue;
+    }
 
     forrigeOkt = { from: fra, team: lag };
     slots.push({
@@ -1863,13 +1851,21 @@ async function fetchTodaysSchedule() {
 
   // sorter alltid på starttid, uansett hvor mange økter det er
   slots.sort((a, b) => a.start - b.start);
-  return { slots, wantedLabel, infoNotes };
+  return { slots, wantedLabel, infoNotes, stengt, kilde };
 }
 
 /* ============ Rendering ============ */
 let cachedSlots = [];
 let cachedInfoNotes = [];
 let lastError = null;
+let cachedStengt = "";      // stengt-beskjed for dagen, vises når dagen ikke har økter
+let cachedKilde = null;     // hvor og når istidene sist ble hentet
+
+function escHtml(s) {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
+}
 
 function renderEntries(container, list, emptyMsg) {
   container.innerHTML = "";
@@ -1934,13 +1930,14 @@ function tick() {
     nextCountdownEl.textContent = "";
   }
 
-  renderEntries(document.getElementById("nowEntries"), current, "Ingen på isen akkurat nå");
-  renderEntries(document.getElementById("nextEntries"), next, "Ingen flere økter i dag");
+  const stengtNaa = cachedSlots.length ? "" : escHtml(cachedStengt);
+  renderEntries(document.getElementById("nowEntries"), current, stengtNaa || "Ingen på isen akkurat nå");
+  renderEntries(document.getElementById("nextEntries"), next, stengtNaa ? "Ingen økter i dag" : "Ingen flere økter i dag");
 
   const list = document.getElementById("scheduleList");
   list.innerHTML = "";
   if (!cachedSlots.length) {
-    list.innerHTML = `<div class="card-empty" style="color:#4a6a86;">${lastError ? "Fikk ikke hentet data." : "Ingen økter registrert i dag."}</div>`;
+    list.innerHTML = `<div class="card-empty" style="color:#4a6a86;">${lastError ? "Fikk ikke hentet data." : stengtNaa || "Ingen økter registrert i dag."}</div>`;
   } else {
     cachedSlots.forEach(slot => {
       let cls = "slot";
@@ -1965,15 +1962,17 @@ function tick() {
     statusEl.textContent = "⚠ " + lastError;
     statusEl.className = "status-msg error";
   } else {
-    statusEl.textContent = "Sist oppdatert " + pad(now.getHours()) + ":" + pad(now.getMinutes());
-    statusEl.className = "status-msg";
+    statusEl.textContent = cachedKilde ? oppdatertTekst(cachedKilde) : "";
+    statusEl.className = "status-msg" + (cachedKilde && !cachedKilde.direkte ? " error" : "");
   }
 }
 
 async function refreshData() {
   try {
-    const { slots, infoNotes } = await fetchTodaysSchedule();
+    const { slots, infoNotes, stengt, kilde } = await fetchTodaysSchedule();
     cachedSlots = slots;
+    cachedStengt = stengt;
+    cachedKilde = kilde;
     cachedInfoNotes = infoNotes;
     lastError = null;
   } catch (e) {
@@ -1983,6 +1982,7 @@ async function refreshData() {
   // Merknadsboksen på istid-siden viser kolonne G for dagens dato.
   // (Den egne info-siden er fjernet - merknaden står nå sammen med istidene.)
   visMerknad(cachedInfoNotes);
+  tick();                    // vis istidene med en gang, ikke vent på resten
 
   await Promise.all([hentApningstider(), hentBortekamper()]);
   tick();
@@ -2157,6 +2157,42 @@ function visMerknad(merknader) {
 refreshData();
 setInterval(refreshData, REFRESH_DATA_MS);
 setInterval(tick, REFRESH_CLOCK_MS);
+
+/* ============ NATTLIG OPPDATERING ============
+   Skjermen laster seg selv på nytt hver natt kl. 04, så ny kode og nye plakater
+   kommer opp uten F5. Den sjekker først at siden kan hentes. Er nettet nede,
+   blir den gamle siden stående, og det prøves igjen hvert 10. minutt. */
+const NATT_TIME = 4;
+const NATT_PROV_IGJEN_MS = 10 * 60 * 1000;
+
+function nesteNatt(fra) {
+  const d = new Date(fra);
+  d.setHours(NATT_TIME, 0, 0, 0);
+  if (d <= fra) d.setDate(d.getDate() + 1);
+  return d;
+}
+
+let nattTid = nesteNatt(new Date());
+
+async function nattligOppdatering() {
+  if (new Date() < nattTid) return;
+  nattTid = new Date(Date.now() + NATT_PROV_IGJEN_MS);   // settes først, så bare ett forsøk går om gangen
+  const avbryt = new AbortController();
+  const frist = setTimeout(() => avbryt.abort(), HENT_TIDSFRIST);
+  try {
+    const valg = { cache: "reload", signal: avbryt.signal };   // henter forbi nettleserens mellomlager
+    const [side, kode] = await Promise.all([fetch(location.href, valg), fetch("istider-data.js", valg)]);
+    if (!side.ok || !kode.ok) throw new Error("HTTP " + side.status + "/" + kode.status);
+    if (!(await side.text()).includes('id="slideSchedule"')) throw new Error("uventet innhold");
+    await kode.text();
+    location.reload();
+  } catch (e) {
+    console.warn("Nattlig oppdatering:", e);
+  } finally {
+    clearTimeout(frist);
+  }
+}
+setInterval(nattligOppdatering, 60 * 1000);
 
 /* ============ SLIDE-KARUSELL ============ */
 const ALL_SLIDE_IDS = ["slideWelcome", "slideJul", "slideHalloween", "slideFrigaing", "slideBanner", "slideTelefon", "slideSchedule", "slideSHS", "slideReminder", "slideLokkehockey"];

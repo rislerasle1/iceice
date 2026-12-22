@@ -6,18 +6,23 @@ Designet for 16:9 (skjerm/TV i hallen), og oppdaterer seg selv gjennom dagen.
 
 ## Hvordan det henger sammen
 
-Nettleseren kan **ikke** hente data direkte fra Google Sheets (Google
-blokkerer slike kryss-domene-kall). Løsningen:
-
-1. En **GitHub Action** (`.github/workflows/update-schedule.yml`) kjører
-   hvert 15. minutt på GitHub sine servere og laster ned rådataene fra
-   Google-arket som CSV, lagt i `data/schedule.csv`.
-2. Nettsiden (`index.html`) leser `data/schedule.csv` fra sitt eget repo
-   (samme domene → ingen blokkering), tolker dagens rader, og viser:
+1. Nettsiden (`index.html`, og `telefon.html` på mobil) henter Google-arket
+   direkte hvert 5. minutt (`istider-data.js`) og lagrer en reservekopi i
+   nettleseren. Er nettet nede, brukes reservekopien, og det står nederst på
+   siden når istidene sist ble hentet fra regnearket.
+2. En **GitHub Action** (`.github/workflows/update-schedule.yml`) laster også
+   ned arket til `data/schedule.csv`. Den er satt til hvert 15. minutt, men
+   GitHub kjører den i praksis bare noen ganger i døgnet. Filen er en ekstra
+   reserve, og kioskmeny bruker den til å finne dagens kamper.
+3. Siden viser:
    - **Grønn boks**: lag som er på isen akkurat nå (kan vise flere hvis de
      deler is samtidig)
    - **Blå boks**: neste lag ut
    - En full liste over dagens økter til høyre
+   - Står det for eksempel «Juleferie - Stengt» i Fra-kolonnen, vises det i
+     stedet for økter den dagen.
+4. Storskjermen laster seg selv på nytt hver natt kl. 04, så ny kode kommer
+   opp uten F5.
 
 ## Oppsett (gjør dette én gang)
 
