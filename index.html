@@ -144,7 +144,7 @@
     text-transform: none; color: rgba(255,255,255,0.75); margin-top: 0.3vw;
   }
 
-  /* ---- Enkeltplakat som står alene på skjermen i et fast tidsrom (se PLAKATVINDUER) ---- */
+  /* ---- Plakat som veksler med velkomstsiden i et fast tidsrom (se PLAKATVINDUER) ---- */
   .slide-plakat { background: #0a1622; align-items: center; justify-content: center; }
   .slide-plakat img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
@@ -1550,7 +1550,7 @@
     </div>
   </div>
 
-  <!-- Løkkehockey-plakat: vises alene i tidsrommene i PLAKATVINDUER -->
+  <!-- Løkkehockey-plakat: veksler med velkomstsiden i tidsrommene i PLAKATVINDUER -->
   <div class="slide slide-plakat" id="slideLokkehockey">
     <img src="plakater/lokkehockey.webp" alt="Velkommen til løkkehockey: eget utstyr, skifting på tribunen eller i garderobe 6">
   </div>
@@ -2252,7 +2252,7 @@ setInterval(nattligOppdatering, 60 * 1000);
 /* ============ SLIDE-KARUSELL ============ */
 const ALL_SLIDE_IDS = ["slideWelcome", "slideJul", "slideHalloween", "slideFrigaing", "slideBanner", "slideTelefon", "slideSchedule", "slideSHS", "slideReminder", "slideLokkehockey"];
 
-/* Plakater som står ALENE på skjermen i et fast tidsrom (ingen istider eller andre sider).
+/* Plakater som veksler med velkomstsiden i et fast tidsrom (ingen istider eller andre sider).
    Måned telles fra 0: desember = 11. Til-klokkeslettet er ikke med.
    Legg til eller fjern linjer ved behov; gamle linjer gjør ingen skade. */
 const PLAKATVINDUER = [
@@ -2309,9 +2309,12 @@ function currentSlideList() {
   const now = new Date();
   if (ISMASKIN_TEST) return [{ id: "slideSchedule", duration: 60000 }];
 
-  // Plakatvindu: bare plakaten, ingenting annet. Sjekkes hvert 5. sekund.
+  // Plakatvindu: bare velkomstsiden og plakaten, ingen istider eller banner.
   const plakat = aktivPlakat(now);
-  if (plakat) return [{ id: plakat, duration: 5000 }];
+  if (plakat) return [
+    { id: julAktiv(now) ? "slideJul" : "slideWelcome", duration: 2000 },
+    { id: plakat, duration: 15000 },
+  ];
 
   let base = isThursdayHappyHour(now) ? THURSDAY_HAPPY_SLIDES : NORMAL_SLIDES;
 
